@@ -19,7 +19,7 @@ st.set_page_config(
 )
 
 # ─────────────────────────────────────────
-# LOAD MODELS & DATA
+# LOAD MODELS
 # ─────────────────────────────────────────
 @st.cache_resource
 def load_models():
@@ -30,41 +30,65 @@ def load_models():
     feature_cols = joblib.load("models/feature_cols.pkl")
     return stage1, stage2, le_fault, le_type, feature_cols
 
-@st.cache_data
-def load_data():
-    df = pd.read_csv("data/ai4i2020.csv")
-    df.drop(columns=["UDI", "Product ID"], inplace=True)
+# ─────────────────────────────────────────
+# PREPROCESS DATA
+# ─────────────────────────────────────────
+def preprocess(df):
+    df = df.copy()
+    if "UDI" in df.columns:
+        df.drop(columns=["UDI"], inplace=True)
+    if "Product ID" in df.columns:
+        df.drop(columns=["Product ID"], inplace=True)
     le = LabelEncoder()
     df["Type"] = le.fit_transform(df["Type"])
     df.columns = df.columns.str.replace(r"[\s\[\]]", "_", regex=True).str.replace("__", "_")
     failure_type_cols = ["TWF", "HDF", "PWF", "OSF", "RNF"]
     def get_failure_type(row):
         for col in failure_type_cols:
-            if row[col] == 1:
+            if col in row and row[col] == 1:
                 return col
         return "No_Failure"
     df["Failure_Type"] = df.apply(get_failure_type, axis=1)
     return df
 
+# ─────────────────────────────────────────
+# LOAD MODELS
+# ─────────────────────────────────────────
 stage1_model, stage2_model, le_fault, le_type, feature_cols = load_models()
-df = load_data()
 
 # ─────────────────────────────────────────
-# SIDEBAR NAVIGATION
+# SIDEBAR — UPLOAD OR USE DEFAULT
 # ─────────────────────────────────────────
 st.sidebar.image("https://img.icons8.com/fluency/96/factory.png", width=80)
 st.sidebar.title("🏭 PredictiveMaint AI")
 st.sidebar.markdown("---")
 
+st.sidebar.subheader("📂 Dataset")
+uploaded_file = st.sidebar.file_uploader("Upload your CSV file", type=["csv"])
+
+if uploaded_file is not None:
+    raw_df = pd.read_csv(uploaded_file)
+    st.sidebar.success(f"✅ Uploaded: {uploaded_file.name}")
+    st.sidebar.info(f"Shape: {raw_df.shape[0]} rows × {raw_df.shape[1]} cols")
+else:
+    try:
+        raw_df = pd.read_csv("data/ai4i2020.csv")
+        st.sidebar.info("📁 Using default dataset from data folder")
+    except FileNotFoundError:
+        st.sidebar.error("❌ No dataset found. Please upload a CSV file.")
+        st.stop()
+
+df = preprocess(raw_df)
+
+st.sidebar.markdown("---")
 page = st.sidebar.radio(
     "Navigate",
     ["🏠 Overview", "📊 EDA", "🤖 Model Performance", "🔮 Live Predictor", "💡 Insights"]
 )
 
 st.sidebar.markdown("---")
-st.sidebar.markdown("**Dataset:** AI4I 2020")
 st.sidebar.markdown("**Models:** XGBoost (2-Stage)")
-st.sidebar.markdown("**Records:** 10,000")
+st.sidebar.markdown(f"**Records:** {len(df):,}")
 
 # ─────────────────────────────────────────
 # PAGE 1 — OVERVIEW
@@ -86,7 +110,6 @@ if page == "🏠 Overview":
     col4.metric("Fault Types", fault_types)
 
     st.markdown("---")
-
     col1, col2 = st.columns(2)
 
     with col1:
@@ -123,7 +146,7 @@ if page == "🏠 Overview":
         st.dataframe(feature_info, use_container_width=True, hide_index=True)
 
     st.markdown("---")
-    st.subheader("📂 Raw Dataset Preview")
+    st.subheader("📂 Dataset Preview")
     st.dataframe(df.head(20), use_container_width=True)
 
 # ─────────────────────────────────────────
@@ -158,7 +181,8 @@ elif page == "📊 EDA":
     sensor_cols = ["Air_temperature_K_", "Process_temperature_K_",
                    "Rotational_speed_rpm_", "Torque_Nm_", "Tool_wear_min_"]
 
-    selected_sensor = st.selectbox("Select Sensor", sensor_cols)
+    available_sensors = [c for c in sensor_cols if c in df.columns]
+    selected_sensor = st.selectbox("Select Sensor", available_sensors)
     fig = px.histogram(df, x=selected_sensor, color="Machine_failure",
                        barmode="overlay",
                        color_discrete_map={0: "#2ecc71", 1: "#e74c3c"},
@@ -169,7 +193,7 @@ elif page == "📊 EDA":
     st.markdown("---")
 
     st.subheader("Correlation Heatmap")
-    corr = df[sensor_cols + ["Machine_failure"]].corr()
+    corr = df[available_sensors + ["Machine_failure"]].corr()
     fig = px.imshow(corr, text_auto=True, color_continuous_scale="RdBu_r",
                     aspect="auto")
     st.plotly_chart(fig, use_container_width=True)
@@ -280,55 +304,97 @@ elif page == "🔮 Live Predictor":
     st.markdown("Enter sensor readings below to get a real-time prediction.")
     st.markdown("---")
 
-    col1, col2 = st.columns(2)
+    tab1, tab2 = st.tabs(["🎛️ Manual Input", "📋 Batch Predict from CSV"])
 
-    with col1:
-        machine_type = st.selectbox("Machine Type", ["L", "M", "H"])
-        air_temp = st.slider("Air Temperature (K)", 295.0, 305.0, 300.0, 0.1)
-        process_temp = st.slider("Process Temperature (K)", 305.0, 315.0, 310.0, 0.1)
+    # ── MANUAL INPUT ──
+    with tab1:
+        col1, col2 = st.columns(2)
 
-    with col2:
-        rot_speed = st.slider("Rotational Speed (RPM)", 1168, 2886, 1500)
-        torque = st.slider("Torque (Nm)", 3.0, 77.0, 40.0, 0.1)
-        tool_wear = st.slider("Tool Wear (min)", 0, 253, 100)
+        with col1:
+            machine_type = st.selectbox("Machine Type", ["L", "M", "H"])
+            air_temp = st.slider("Air Temperature (K)", 295.0, 305.0, 300.0, 0.1)
+            process_temp = st.slider("Process Temperature (K)", 305.0, 315.0, 310.0, 0.1)
 
-    st.markdown("---")
+        with col2:
+            rot_speed = st.slider("Rotational Speed (RPM)", 1168, 2886, 1500)
+            torque = st.slider("Torque (Nm)", 3.0, 77.0, 40.0, 0.1)
+            tool_wear = st.slider("Tool Wear (min)", 0, 253, 100)
 
-    if st.button("🔍 Predict", use_container_width=True):
-        type_encoded = le_type.transform([machine_type])[0]
+        st.markdown("---")
 
-        input_data = pd.DataFrame([[
-            type_encoded, air_temp, process_temp,
-            rot_speed, torque, tool_wear
-        ]], columns=feature_cols)
+        if st.button("🔍 Predict", use_container_width=True):
+            type_encoded = le_type.transform([machine_type])[0]
 
-        failure_pred = stage1_model.predict(input_data)[0]
-        failure_prob = stage1_model.predict_proba(input_data)[0][1]
+            input_data = pd.DataFrame([[
+                type_encoded, air_temp, process_temp,
+                rot_speed, torque, tool_wear
+            ]], columns=feature_cols)
 
-        st.markdown("### Stage 1 Result")
+            failure_pred = stage1_model.predict(input_data)[0]
+            failure_prob = stage1_model.predict_proba(input_data)[0][1]
 
-        if failure_pred == 0:
-            st.success(f"✅ Machine is Healthy — Failure Probability: {failure_prob:.2%}")
-            st.balloons()
-        else:
-            st.error(f"⚠️ Failure Detected! — Failure Probability: {failure_prob:.2%}")
+            st.markdown("### Stage 1 Result")
 
-            fault_pred = stage2_model.predict(input_data)[0]
-            fault_label = le_fault.inverse_transform([fault_pred])[0]
-            fault_proba = stage2_model.predict_proba(input_data)[0]
+            if failure_pred == 0:
+                st.success(f"✅ Machine is Healthy — Failure Probability: {failure_prob:.2%}")
+                st.balloons()
+            else:
+                st.error(f"⚠️ Failure Detected! — Failure Probability: {failure_prob:.2%}")
 
-            st.markdown("### Stage 2 Result — Fault Type")
-            st.warning(f"🔧 Predicted Fault: **{fault_label}**")
+                fault_pred = stage2_model.predict(input_data)[0]
+                fault_label = le_fault.inverse_transform([fault_pred])[0]
+                fault_proba = stage2_model.predict_proba(input_data)[0]
 
-            fault_df = pd.DataFrame({
-                "Fault Type": le_fault.classes_,
-                "Probability": fault_proba
-            }).sort_values("Probability", ascending=True)
+                st.markdown("### Stage 2 Result — Fault Type")
+                st.warning(f"🔧 Predicted Fault: **{fault_label}**")
 
-            fig = px.bar(fault_df, x="Probability", y="Fault Type",
-                         orientation="h", color="Probability",
-                         color_continuous_scale="Reds")
-            st.plotly_chart(fig, use_container_width=True)
+                fault_df = pd.DataFrame({
+                    "Fault Type": le_fault.classes_,
+                    "Probability": fault_proba
+                }).sort_values("Probability", ascending=True)
+
+                fig = px.bar(fault_df, x="Probability", y="Fault Type",
+                             orientation="h", color="Probability",
+                             color_continuous_scale="Reds")
+                st.plotly_chart(fig, use_container_width=True)
+
+    # ── BATCH PREDICT ──
+    with tab2:
+        st.markdown("Upload a CSV with the same structure as the training dataset to get batch predictions.")
+        batch_file = st.file_uploader("Upload CSV for Batch Prediction", type=["csv"], key="batch")
+
+        if batch_file is not None:
+            batch_df = pd.read_csv(batch_file)
+            batch_processed = preprocess(batch_df)
+
+            if all(col in batch_processed.columns for col in feature_cols):
+                X_batch = batch_processed[feature_cols]
+
+                batch_processed["Failure_Prediction"] = stage1_model.predict(X_batch)
+                batch_processed["Failure_Probability"] = stage1_model.predict_proba(X_batch)[:, 1]
+
+                fault_preds = stage2_model.predict(X_batch)
+                batch_processed["Predicted_Fault_Type"] = le_fault.inverse_transform(fault_preds)
+
+                # Only show fault type where failure is predicted
+                batch_processed.loc[
+                    batch_processed["Failure_Prediction"] == 0, "Predicted_Fault_Type"
+                ] = "No Failure"
+
+                st.success(f"✅ Predictions complete for {len(batch_processed):,} records!")
+                st.dataframe(batch_processed[
+                    feature_cols + ["Failure_Prediction", "Failure_Probability", "Predicted_Fault_Type"]
+                ], use_container_width=True)
+
+                csv = batch_processed.to_csv(index=False).encode("utf-8")
+                st.download_button(
+                    label="⬇️ Download Predictions as CSV",
+                    data=csv,
+                    file_name="predictions.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.error("❌ Uploaded CSV is missing required columns. Please check the dataset format.")
 
 # ─────────────────────────────────────────
 # PAGE 5 — INSIGHTS

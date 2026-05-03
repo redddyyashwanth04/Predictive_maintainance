@@ -14,7 +14,7 @@ from xgboost import XGBClassifier
 # 1. LOAD DATA
 # ─────────────────────────────────────────
 print("📦 Loading dataset...")
-df = pd.read_csv("data/ai4i2020.csv")
+df = pd.read_csv("predictive_maintenance\data\improved_ai4i_dataset.csv")
 
 print(f"✅ Dataset loaded: {df.shape[0]} rows, {df.shape[1]} columns")
 print(df.head())
