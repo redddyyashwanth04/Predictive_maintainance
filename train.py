@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+print
 import joblib
 import os
 from sklearn.model_selection import train_test_split
@@ -13,8 +14,10 @@ from xgboost import XGBClassifier
 # ─────────────────────────────────────────
 # 1. LOAD DATA
 # ─────────────────────────────────────────
+import os
+print("Current dir:", os.getcwd())
 print("📦 Loading dataset...")
-df = pd.read_csv("predictive_maintenance\data\improved_ai4i_dataset.csv")
+df = pd.read_csv("data/improved_ai4i_dataset.csv")
 
 print(f"✅ Dataset loaded: {df.shape[0]} rows, {df.shape[1]} columns")
 print(df.head())
